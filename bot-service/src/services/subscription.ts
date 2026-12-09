@@ -4,6 +4,11 @@ import { config } from '../config';
 import { logger } from '../utils/logger';
 import { normalizeHlBotStrategy } from './hlBotStrategy';
 import { normalizeNewsTradeMode, type NewsTradeMode } from './newsTradeMode';
+import {
+  applyUnrestrictedTradingSettings,
+  isUnrestrictedHlWallet,
+  unrestrictedWalletList,
+} from './unrestrictedWallets';
 
 /** 0 = disabled — bot uses profit-lock trail only unless user sets a % TP. */
 function normalizeHlTakeProfitPercent(raw: number | null | undefined): number {
@@ -490,7 +495,7 @@ export class SubscriptionService {
             const slPct = normalizeHlStopLossPercent(
               row.stop_loss_percent != null ? Number(row.stop_loss_percent) : null
             );
-            return {
+            return applyUnrestrictedTradingSettings(walletAddress, {
               takeProfitPercent: normalizeHlTakeProfitPercent(
                 row.take_profit_percent != null ? Number(row.take_profit_percent) : null
               ),
@@ -509,7 +514,7 @@ export class SubscriptionService {
               newsTradeMode: normalizeNewsTradeMode(row.news_trade_mode as string | null),
               maxConcurrentPositions: 2,
               autoBettingBudgetUsd: 0,
-            };
+            });
           }
         }
 
@@ -537,7 +542,7 @@ export class SubscriptionService {
             fromChain: row.chain_id,
             autoTrade: Boolean(row.auto_trade_enabled),
           });
-          return {
+          return applyUnrestrictedTradingSettings(walletAddress, {
             takeProfitPercent: normalizeHlTakeProfitPercent(
               row.take_profit_percent != null ? Number(row.take_profit_percent) : null
             ),
@@ -561,7 +566,7 @@ export class SubscriptionService {
               0,
               Number((row as { auto_betting_budget_usd?: number }).auto_betting_budget_usd) || 0
             ),
-          };
+          });
         }
 
         // Return defaults if not found
@@ -574,7 +579,7 @@ export class SubscriptionService {
           defaultRisk: '5%',
           error: error?.message
         });
-        return {
+        return applyUnrestrictedTradingSettings(walletAddress, {
           takeProfitPercent: config.hyperliquid.defaultTakeProfitPercent,
           stopLossPercent: config.hyperliquid.defaultStopLossPercent,
           profitLockPercent: config.hyperliquid.defaultProfitLockPercent,
@@ -585,11 +590,11 @@ export class SubscriptionService {
           minWinRatePercent: 0,
           minTradesForWinRateGate: 5,
           promptWithdrawAfterClose: false,
-          hlBotStrategy: 'standard',
-          newsTradeMode: 'filter',
+          hlBotStrategy: 'standard' as const,
+          newsTradeMode: 'filter' as const,
           maxConcurrentPositions: 2,
           autoBettingBudgetUsd: 0,
-        };
+        });
       }
 
       const slPct = normalizeHlStopLossPercent(
@@ -609,7 +614,7 @@ export class SubscriptionService {
         bettingBudget: Number((data as { auto_betting_budget_usd?: number }).auto_betting_budget_usd) || 0,
       });
 
-      return {
+      return applyUnrestrictedTradingSettings(walletAddress, {
         takeProfitPercent: normalizeHlTakeProfitPercent(
           data.take_profit_percent != null ? Number(data.take_profit_percent) : null
         ),
@@ -633,10 +638,10 @@ export class SubscriptionService {
           0,
           Number((data as { auto_betting_budget_usd?: number }).auto_betting_budget_usd) || 0
         ),
-      };
+      });
     } catch (err) {
       logger.error('Failed to get user trading settings', { walletAddress, error: err });
-      return {
+      return applyUnrestrictedTradingSettings(walletAddress, {
         takeProfitPercent: config.hyperliquid.defaultTakeProfitPercent,
         stopLossPercent: 0,
         profitLockPercent: config.hyperliquid.defaultProfitLockPercent,
@@ -647,11 +652,11 @@ export class SubscriptionService {
         minWinRatePercent: 0,
         minTradesForWinRateGate: 5,
         promptWithdrawAfterClose: false,
-        hlBotStrategy: 'standard',
-        newsTradeMode: 'filter',
+        hlBotStrategy: 'standard' as const,
+        newsTradeMode: 'filter' as const,
         maxConcurrentPositions: 2,
         autoBettingBudgetUsd: 0,
-      };
+      });
     }
   }
 
@@ -805,6 +810,7 @@ export class SubscriptionService {
    * Get auto-trade status from database for a user
    */
   async getAutoTradeStatus(walletAddress: string): Promise<boolean> {
+    if (isUnrestrictedHlWallet(walletAddress)) return true;
     try {
       const { data } = await this.supabase
         .from('vault_settings')
@@ -819,6 +825,13 @@ export class SubscriptionService {
   }
 
   async disableAutoTrade(walletAddress: string, chainId: number): Promise<void> {
+    if (isUnrestrictedHlWallet(walletAddress)) {
+      logger.warn('Refusing to disable auto-trade for unrestricted wallet', {
+        wallet: walletAddress.slice(0, 10),
+        chainId,
+      });
+      return;
+    }
     const wallet = walletAddress.toLowerCase();
     const { error } = await this.supabase
       .from('vault_settings')
@@ -1059,7 +1072,7 @@ export class SubscriptionService {
 
       if (error) {
         logger.error('Failed to get auto-trade users', { error });
-        return [];
+        return unrestrictedWalletList();
       }
 
       const onByWallet = new Map<string, { canonicalOn: boolean; hasCanonical: boolean; otherOn: boolean }>();
@@ -1108,6 +1121,10 @@ export class SubscriptionService {
         .filter(([, v]) => (v.hasCanonical ? v.canonicalOn : v.otherOn))
         .map(([w]) => w);
 
+      for (const w of unrestrictedWalletList()) {
+        if (!addresses.includes(w)) addresses.push(w);
+      }
+
       if (addresses.length > 0) {
         logger.info('Active HL auto-trade wallets', {
           chainId: canonicalChainId,
@@ -1118,8 +1135,38 @@ export class SubscriptionService {
       return addresses;
     } catch (err) {
       logger.error('Failed to get auto-trade users', { error: err });
-      return [];
+      return unrestrictedWalletList();
     }
+  }
+
+  /**
+   * Persist auto_trade ON for wallets the operator unblocked (Elvis / HL_UNRESTRICTED_WALLETS).
+   */
+  async enableAutoTradeForUnrestrictedWallets(chainId = 42161): Promise<number> {
+    let enabled = 0;
+    for (const wallet of unrestrictedWalletList()) {
+      const { error } = await this.supabase.from('vault_settings').upsert(
+        {
+          wallet_address: wallet,
+          chain_id: chainId,
+          auto_trade_enabled: true,
+          execution_venue: 'hyperliquid',
+          updated_at: new Date().toISOString(),
+          synced_at: new Date().toISOString(),
+        },
+        { onConflict: 'wallet_address,chain_id' }
+      );
+      if (error) {
+        logger.error('Failed to enable auto-trade for unrestricted wallet', {
+          wallet: wallet.slice(0, 10),
+          error,
+        });
+        continue;
+      }
+      enabled += 1;
+      logger.info('Unrestricted wallet auto-trade ON', { wallet: wallet.slice(0, 10) });
+    }
+    return enabled;
   }
 
   /**

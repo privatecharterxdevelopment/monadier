@@ -117,7 +117,8 @@ export const config = {
     agentName: process.env.HL_AGENT_NAME || 'monadier',
     /** Agent approval validity (days) */
     agentValidityDays: Number(process.env.HL_AGENT_VALIDITY_DAYS || 90),
-    minAccountUsd: Number(process.env.HL_MIN_BOT_ACCOUNT_USD || 20),
+    /** Floor was $20 and parked Elvis at $18.14 with a funded HL spot book. */
+    minAccountUsd: Number(process.env.HL_MIN_BOT_ACCOUNT_USD || 5),
     /** Parallel MTF scans per trading cycle (all HL perps). */
     scanConcurrency: Number(process.env.HL_SCAN_CONCURRENCY || 8),
     /** Global scan — min combined MTF confidence to qualify. */

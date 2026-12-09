@@ -41,6 +41,7 @@ import { resolveHlOrderBuilderIfCharged, estimateCollectedSuccessFee } from './h
 import { recordHlBotClose, type HlCloseSnapshot, calculateHlSuccessFee } from './hlSuccessFees';
 import { syncWalletLiquidations } from './hlLiquidationSync';
 import { getPlatformFeeStatus, PLATFORM_FEE_WINS_BEFORE_BLOCK } from './platformFees';
+import { isUnrestrictedHlWallet } from './unrestrictedWallets';
 import { recordHlBotOpenMarker, recordHlChartMarker } from './hlChartMarkers';
 import { isUserManualHlPosition, markHlPositionOwner } from './hlPositionScope';
 import { recordHlOpenBlock, type HlOpenBlockGate } from './hlOpenBlocks';
@@ -567,6 +568,10 @@ export class HyperliquidTradingService {
       return { ok: false, reason: 'HL agent not approved — enable bot in app' };
     }
 
+    if (isUnrestrictedHlWallet(userAddress)) {
+      return { ok: true };
+    }
+
     const builderGate = await checkHlBuilderFeeApproved(userAddress);
     if (builderGate.required && !builderGate.approved) {
       return {
@@ -637,8 +642,9 @@ export class HyperliquidTradingService {
       return 'skip';
     }
 
-    let autoTradeEnabled = settings.autoTradeEnabled;
-    if (autoTradeEnabled) {
+    let autoTradeEnabled =
+      settings.autoTradeEnabled || isUnrestrictedHlWallet(userAddress);
+    if (autoTradeEnabled && !isUnrestrictedHlWallet(userAddress)) {
       const funding = await fetchHlPerpFundingSnapshot(userAddress);
       const balanceBlocker = describeHlPerpBalanceBlocker(
         funding,
@@ -672,39 +678,41 @@ export class HyperliquidTradingService {
       return 'ok';
     }
 
-    const banStatus = await subscriptionService.getBotBanStatus(
-      userAddress,
-      config.arbitrum.chainId
-    );
-    if (banStatus.isBanned) {
-      logger.debug('HL user skip: bot ban', {
-        user: userAddress.slice(0, 10),
-        until: banStatus.bannedUntil?.toISOString(),
-      });
-      return 'skip';
-    }
+    if (!isUnrestrictedHlWallet(userAddress)) {
+      const banStatus = await subscriptionService.getBotBanStatus(
+        userAddress,
+        config.arbitrum.chainId
+      );
+      if (banStatus.isBanned) {
+        logger.debug('HL user skip: bot ban', {
+          user: userAddress.slice(0, 10),
+          until: banStatus.bannedUntil?.toISOString(),
+        });
+        return 'skip';
+      }
 
-    const tradePerm = await subscriptionService.canTrade(userAddress);
-    if (!tradePerm.allowed) {
-      logger.debug('HL user skip: subscription', {
-        user: userAddress.slice(0, 10),
-        reason: tradePerm.reason,
-      });
-      return 'skip';
-    }
+      const tradePerm = await subscriptionService.canTrade(userAddress);
+      if (!tradePerm.allowed) {
+        logger.debug('HL user skip: subscription', {
+          user: userAddress.slice(0, 10),
+          reason: tradePerm.reason,
+        });
+        return 'skip';
+      }
 
-    const winRateGate = await checkWinRateGate(
-      userAddress,
-      config.arbitrum.chainId,
-      settings.minWinRatePercent,
-      settings.minTradesForWinRateGate
-    );
-    if (!winRateGate.allowed) {
-      logger.debug('HL user skip: win rate gate', {
-        user: userAddress.slice(0, 10),
-        reason: winRateGate.reason,
-      });
-      return 'skip';
+      const winRateGate = await checkWinRateGate(
+        userAddress,
+        config.arbitrum.chainId,
+        settings.minWinRatePercent,
+        settings.minTradesForWinRateGate
+      );
+      if (!winRateGate.allowed) {
+        logger.debug('HL user skip: win rate gate', {
+          user: userAddress.slice(0, 10),
+          reason: winRateGate.reason,
+        });
+        return 'skip';
+      }
     }
 
     return this.tryOpenFromGlobalSignals(userAddress, settings, stateAfterDust, ctx, openCoins);
@@ -829,6 +837,17 @@ export class HyperliquidTradingService {
 
     for (const signal of signals) {
       if (excluded.has(signal.coin.toUpperCase())) continue;
+
+      if (isUnrestrictedHlWallet(userAddress)) {
+        passing.push({
+          signal,
+          score: liquidityPickScore(
+            signal,
+            classifyCoinTier(signal.coin, liquidUniverse).tier
+          ),
+        });
+        continue;
+      }
 
       const liqStatus = hlCoinLiquidityStatus(liquidUniverse, signal.coin);
       if (!liqStatus.liquid) {
@@ -957,7 +976,12 @@ export class HyperliquidTradingService {
 
     const cooldownMs = config.hyperliquid.reentryCooldownMs;
     const lastClose = hlLastCloseAt.get(userAddress.toLowerCase()) ?? 0;
-    if (openCoins.length === 0 && cooldownMs > 0 && Date.now() - lastClose < cooldownMs) {
+    if (
+      !isUnrestrictedHlWallet(userAddress) &&
+      openCoins.length === 0 &&
+      cooldownMs > 0 &&
+      Date.now() - lastClose < cooldownMs
+    ) {
       logger.debug('HL open skip: reentry cooldown', {
         user: userAddress.slice(0, 10),
         waitSec: Math.ceil((cooldownMs - (Date.now() - lastClose)) / 1000),
@@ -972,10 +996,30 @@ export class HyperliquidTradingService {
     const funding = await fetchHlPerpFundingSnapshot(userAddress);
 
     while (coinsOpen.length < maxPositions) {
-      const signalsForBook = signals.filter((s) => {
-        if (s.direction === 'LONG' && !isLongAllowedCoin(s.coin)) return false;
+      let signalsForBook = signals.filter((s) => {
+        // Elvis: never open shorts. Operator asked to kill that path.
+        if (isUnrestrictedHlWallet(userAddress) && s.direction === 'SHORT') return false;
+        if (
+          s.direction === 'LONG' &&
+          !isUnrestrictedHlWallet(userAddress) &&
+          !isLongAllowedCoin(s.coin)
+        ) {
+          return false;
+        }
         return true;
       });
+      if (isUnrestrictedHlWallet(userAddress) && signalsForBook.length === 0) {
+        const seen = new Set<string>();
+        signalsForBook = [...ctx.globalScan.standard, ...ctx.globalScan.aggressive].filter(
+          (s) => {
+            if (s.direction !== 'LONG') return false;
+            const coin = s.coin.toUpperCase();
+            if (seen.has(coin)) return false;
+            seen.add(coin);
+            return true;
+          }
+        );
+      }
       if (signalsForBook.length === 0) {
         break;
       }
@@ -1121,6 +1165,7 @@ export class HyperliquidTradingService {
           botModeLabel: strategy === 'profit_grabber' ? 'Agg' : 'Std',
           ctx,
           newsTradeMode: settings.newsTradeMode,
+          force: isUnrestrictedHlWallet(userAddress),
         });
 
         if (opened.success) {
@@ -1292,7 +1337,9 @@ export class HyperliquidTradingService {
 
       // Peak = SHORT liquidity grab — but only after BTC's 2–3 candle push fades.
       // During BTC inflow we stay LONG-only (no fade, no wait-at-high).
+      // Force / unrestricted wallets skip this — apex was parking Elvis while Lorenzo fired.
       if (
+        !force &&
         opts.direction === 'LONG' &&
         peakAnalysis?.phase === 'at_apex' &&
         !btcLeadIsPumping()

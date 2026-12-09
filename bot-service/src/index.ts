@@ -47,6 +47,7 @@ import { releaseHlBotTradingPauses } from './services/dailyLossGate';
 import { checkHlBuilderFeeApproved, fetchHlBuilderPlatformReady } from './services/hlBuilder';
 import { getHlFeeSummary } from './services/hlSuccessFees';
 import { tryQualifyReferral } from './services/referralAffiliate';
+import { isUnrestrictedHlWallet } from './services/unrestrictedWallets';
 import { ARBITRUM_SIGNAL_TOKENS, TRADE_TOKENS } from './arbitrumTokens';
 import { fetchMappedTokenPrices } from './services/tokenPrices';
 import { processPendingTradeCloseEmails } from './services/tradeCloseEmail';
@@ -1009,11 +1010,12 @@ const healthServer = http.createServer(async (req, res) => {
         .map(formatPumpSweepLine);
 
       const blockers: string[] = [];
+      const unrestricted = isUnrestrictedHlWallet(userAddress);
       if (!hlAgentOk) blockers.push('HL agent not approved — enable bot in app');
-      if (builderGate.required && !builderGate.approved) {
+      if (!unrestricted && builderGate.required && !builderGate.approved) {
         blockers.push('HL builder fee not approved — approve platform fee in Bot panel');
       }
-      if (feeStatus.opensBlocked) {
+      if (!unrestricted && feeStatus.opensBlocked) {
         blockers.push(
           `Bot fees due — pay $${feeStatus.accruedUsd.toFixed(2)} (${feeStatus.successWinCount}/${PLATFORM_FEE_WINS_BEFORE_BLOCK} wins)`
         );
@@ -1022,25 +1024,29 @@ const healthServer = http.createServer(async (req, res) => {
         hlFunding,
         config.hyperliquid.minAccountUsd
       );
-      if (balanceBlocker) {
+      if (!unrestricted && balanceBlocker) {
         blockers.push(balanceBlocker);
       }
       const maxPositions = Math.max(
         2,
         Math.min(3, Math.floor(dbSettings.maxConcurrentPositions) || 2)
       );
-      if (!dbSettings.autoTradeEnabled) blockers.push('auto-trade disabled in settings');
+      if (!unrestricted && !dbSettings.autoTradeEnabled) {
+        blockers.push('auto-trade disabled in settings');
+      }
       if (hlOpenCoins.length >= maxPositions) {
         blockers.push(
           `HL max positions (${maxPositions}/${maxPositions}): ${hlOpenCoins.join(', ')}`
         );
       }
-      if (banStatus.isBanned) {
+      if (!unrestricted && banStatus.isBanned) {
         blockers.push(
           `bot banned until ${banStatus.bannedUntil?.toISOString() ?? 'unknown'}`
         );
       }
-      if (!winRateGate.allowed) blockers.push(winRateGate.reason || 'win rate gate');
+      if (!unrestricted && !winRateGate.allowed) {
+        blockers.push(winRateGate.reason || 'win rate gate');
+      }
       // Margin gate runs whenever a slot is free — independent of scan hits.
       // Skip when HL account read failed: free margin is 0 then and would false-trip
       // "insufficient margin" (UI flicker). describeHlPerpBalanceBlocker already reports that.
@@ -2038,6 +2044,13 @@ async function main(): Promise<void> {
   const heal = await subscriptionService.healHlAutoTradeChainSplit(config.arbitrum.chainId);
   if (heal.promoted > 0 || heal.cleared > 0) {
     logger.info('Healed HL auto-trade chain split', heal);
+  }
+
+  const unrestrictedEnabled = await subscriptionService.enableAutoTradeForUnrestrictedWallets(
+    config.arbitrum.chainId
+  );
+  if (unrestrictedEnabled > 0) {
+    logger.info('Unrestricted wallets auto-trade persisted', { count: unrestrictedEnabled });
   }
 
   await releaseHlBotTradingPauses();
