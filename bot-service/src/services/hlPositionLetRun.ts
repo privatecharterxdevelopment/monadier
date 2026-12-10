@@ -1,8 +1,10 @@
 /**
  * Per-wallet + per-coin “let run” prefs.
  *
- * ONLY an explicit user ON for that open position skips profit trail:
- *   true  → no SL/trail/TP auto-close (manual Close only) for this wallet+coin
+ * ONLY an explicit user ON for that open position skips *loss* auto-closes:
+ *   true  → no hard SL / TP / red exits (manual Close for losers)
+ *           Armed in-profit trail / peak floor still closes — Let run must
+ *           not donate a locked winner back to the market.
  *   false / missing → profit trail + TP can close
  *
  * Global letRunAll / letRunCoins / longLetRun are NOT applied here anymore —

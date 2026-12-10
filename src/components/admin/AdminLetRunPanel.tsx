@@ -63,8 +63,8 @@ const AdminLetRunPanel: React.FC = () => {
           <div>
             <h2 className="text-base font-semibold text-primary">Let run (per position)</h2>
             <p className="text-xs text-secondary mt-1 max-w-xl">
-              Profit trail is default. Let run ON only when that wallet+coin is toggled —
-              then no SL/trail for that one position (manual Close only).
+              Profit trail is default. Let run ON skips loss auto-closes for that
+              wallet+coin — the in-profit trail still closes.
             </p>
           </div>
           <button

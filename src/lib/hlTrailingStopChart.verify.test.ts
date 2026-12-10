@@ -49,7 +49,7 @@ describe('trailStopForOpenPosition verification', () => {
     assert.match(sl.sublabel ?? '', /UNVERIFIED/);
   });
 
-  it('shows Let run instead of profit-SL pending when hold is on', () => {
+  it('still shows profit-SL pending when Let run is on (trail still closes)', () => {
     const sl = trailStopForOpenPosition({
       entryPx: 65132,
       szi: -0.02167,
@@ -68,8 +68,9 @@ describe('trailStopForOpenPosition verification', () => {
         emergencySlConfirmed: false,
       },
     });
-    assert.equal(sl.label, 'Let run');
-    assert.doesNotMatch(sl.sublabel ?? '', /PENDING/);
+    assert.equal(sl.label, 'PENDING');
+    assert.match(sl.sublabel ?? '', /pending/i);
+    assert.match(sl.sublabel ?? '', /Let run/);
   });
 
   it('marks stale when dataStale', () => {

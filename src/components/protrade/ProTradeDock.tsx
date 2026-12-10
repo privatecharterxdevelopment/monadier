@@ -728,7 +728,11 @@ const ProTradeDock: React.FC<Props> = ({
                   <th>{t('dock.cols.pnl')}</th>
                   <th className="hl-col-optional">{t('dock.cols.lev')}</th>
                   {isBotMode ? <th>{t('dock.cols.stop')}</th> : null}
-                  {isBotMode ? <th title="Let run ON = no bot auto-close">Let run</th> : null}
+                  {isBotMode ? (
+                    <th title="Let run ON = no loss auto-close; profit trail still fires">
+                      Let run
+                    </th>
+                  ) : null}
                   {isBotMode ? (
                     <th className="term-hl-open-reason-col" scope="col" title="Why this trade opened">
                       Why
@@ -832,8 +836,8 @@ const ProTradeDock: React.FC<Props> = ({
                             disabled={actionBusy || letRunBusyCoin === p.coin}
                             title={
                               effectiveLetRun(p.coin)
-                                ? 'Let run ON — bot will not auto-close'
-                                : 'Let run OFF — trail / profit SL can close again'
+                                ? 'Let run ON — no loss auto-close; profit trail still closes'
+                                : 'Let run OFF — trail / profit SL can close'
                             }
                             onClick={(e) => {
                               e.stopPropagation();
@@ -981,8 +985,8 @@ const ProTradeDock: React.FC<Props> = ({
                           disabled={actionBusy || letRunBusyCoin === p.coin}
                           title={
                             effectiveLetRun(p.coin)
-                              ? 'Let run ON — bot will not auto-close'
-                              : 'Let run OFF — trail can close again'
+                              ? 'Let run ON — no loss auto-close; profit trail still closes'
+                              : 'Let run OFF — trail can close'
                           }
                           onClick={(e) => {
                             e.stopPropagation();

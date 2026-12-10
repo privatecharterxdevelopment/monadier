@@ -2681,8 +2681,8 @@ export class HyperliquidTradingService {
         longLetRun: config.hyperliquid.longLetRun,
       });
 
-      // Let-run (global / coin / LONG / per-user): no trail close — user only.
-      // Per-user let_run=false forces trail even when letRunAll is on.
+      // Let-run skips loss / TP exits. Armed in-profit trail still closes —
+      // ETH LONG peaked +$11 then gave it back while the toggle said "no profit trail".
       if (letRunDecision.letRun) {
         const notionalUsd = notional > 0 ? notional : absSize * markPrice;
         let trailRecord = await loadTrailRecordWithRehydrate({
@@ -2714,14 +2714,53 @@ export class HyperliquidTradingService {
           trailDistanceMult: 1,
           trailCloseDeferred,
         });
-        // Keep trail state for UI — never act on shouldClose.
         saveTrailRecord(lockKey, trailResult.record);
-        logger.debug('HL let-run — skip auto exits', {
+        const profitTrailClose =
+          trailResult.shouldClose &&
+          pnl > 0 &&
+          (trailResult.exitReason === 'profit_lock' ||
+            trailResult.exitReason === 'trailing_stop');
+        if (profitTrailClose) {
+          logger.info('HL let-run bypass — in-profit trail close', {
+            user: userAddress.slice(0, 10),
+            coin: pos.coin,
+            pnlUsd: pnl.toFixed(4),
+            peakUsd: trailResult.record.highestPnlSinceEntry.toFixed(4),
+            exitReason: trailResult.exitReason,
+            source: letRunDecision.source,
+          });
+          const closed = await this.closeMarketPosition(
+            userAddress,
+            pos.coin,
+            trailResult.exitReason,
+            {
+              entryPx: entry,
+              unrealizedPnlUsd: pnl,
+              size,
+              leverage: lev,
+              holdMs,
+            },
+            trailResult.closeDetail
+          );
+          if (closed?.success) {
+            clearTrailState(lockKey);
+          } else {
+            logger.warn('HL let-run profit close failed — keeping armed stop', {
+              user: userAddress.slice(0, 10),
+              coin: pos.coin,
+              error: closed?.error,
+            });
+          }
+          continue;
+        }
+        logger.debug('HL let-run — skip loss/TP exits, trail still tracking', {
           user: userAddress.slice(0, 10),
           coin: pos.coin,
           direction: positionDirection,
           pnlUsd: pnl.toFixed(4),
           source: letRunDecision.source,
+          wouldClose: trailResult.shouldClose,
+          exitReason: trailResult.exitReason,
         });
         continue;
       }

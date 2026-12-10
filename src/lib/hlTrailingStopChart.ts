@@ -338,7 +338,7 @@ export function trailStopForOpenPosition(opts: {
   holdMs?: number;
   serverTrail?: BotTrailServerTruth;
   dataStale?: boolean;
-  /** User Let run ON — no profit trail / profit-SL display. */
+  /** User Let run ON — skip loss exits; profit trail still closes. */
   letRunHold?: boolean;
 }): ActiveSlDisplay {
   const absSize = Math.abs(opts.szi);
@@ -351,24 +351,7 @@ export function trailStopForOpenPosition(opts: {
   const slPct = effectiveStopLossPct(opts.stopLossMarginPct ?? 0);
   const stale = Boolean(opts.dataStale);
   const staleNote = stale ? ' · data STALE' : '';
-
-  if (opts.letRunHold) {
-    const exchangeEmergency =
-      server?.emergencySlConfirmed && server.emergencySlPx != null && server.emergencySlPx > 0
-        ? server.emergencySlPx
-        : null;
-    return {
-      stopPx: exchangeEmergency,
-      armed: exchangeEmergency != null,
-      kind: 'idle',
-      label: 'Let run',
-      sublabel: exchangeEmergency
-        ? `Hold · E-SL ${fmtStopPx(exchangeEmergency)}`
-        : 'Hold · no profit trail',
-      verification: stale ? 'stale' : 'verified',
-      title: `Let run ON — bot does not trail-close or sync profit-SL${staleNote}`,
-    };
-  }
+  const letRunNote = opts.letRunHold ? ' · Let run (loss SL off)' : '';
 
   const exchangeProfit =
     server?.profitSlConfirmed && server.profitSlPx != null && server.profitSlPx > 0
@@ -424,9 +407,9 @@ export function trailStopForOpenPosition(opts: {
         armed: true,
         kind: breached || server.wouldCloseNow ? 'close_now' : 'profit',
         label: fmtStopPx(px),
-        sublabel: `BOT-TRAIL · lock ${server.lockPnlUsd >= 0 ? '+' : ''}$${server.lockPnlUsd.toFixed(2)}`,
+        sublabel: `BOT-TRAIL · lock ${server.lockPnlUsd >= 0 ? '+' : ''}$${server.lockPnlUsd.toFixed(2)}${letRunNote}`,
         verification: stale ? 'stale' : 'verified',
-        title: `Profit-Trail aktiv im Bot (kein HL-Order) — schliesst per Market bei ${fmtStopPx(px)}${staleNote}`,
+        title: `Profit-Trail aktiv im Bot (kein HL-Order) — schliesst per Market bei ${fmtStopPx(px)}${staleNote}${letRunNote}`,
       };
     }
     if (opts.unrealizedPnlUsd > 0) {
@@ -435,9 +418,9 @@ export function trailStopForOpenPosition(opts: {
         armed: false,
         kind: 'arming',
         label: 'ARMING',
-        sublabel: 'Bot-Trail · scharf nach 6s im Plus + Gebühren gedeckt',
+        sublabel: `Bot-Trail · scharf nach 6s im Plus + Gebühren gedeckt${letRunNote}`,
         verification: stale ? 'stale' : 'pending',
-        title: `Bot-Trail wartet: scharf nach 6s im Profit, sobald uPnL die Gebühren-Schwelle deckt${staleNote}`,
+        title: `Bot-Trail wartet: scharf nach 6s im Profit, sobald uPnL die Gebühren-Schwelle deckt${staleNote}${letRunNote}`,
       };
     }
   }
@@ -449,10 +432,10 @@ export function trailStopForOpenPosition(opts: {
       kind: 'arming',
       label: 'PENDING',
       sublabel: exchangeEmergency
-        ? `E-SL ${fmtStopPx(exchangeEmergency)}`
-        : 'Profit-SL pending',
+        ? `E-SL ${fmtStopPx(exchangeEmergency)}${letRunNote}`
+        : `Profit-SL pending${letRunNote}`,
       verification: stale ? 'stale' : 'pending',
-      title: `Profit-SL PENDING — waiting for exchange-confirmed order${staleNote}`,
+      title: `Profit-SL PENDING — waiting for exchange-confirmed order${staleNote}${letRunNote}`,
     };
   }
 
