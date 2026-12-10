@@ -178,7 +178,7 @@ export function shouldArmBreakevenProtection(
 ): boolean {
   if (pnlUsd <= 0) return false;
   const cfgMs = config.hyperliquid.dynamicTrail.armMinProfitHoldMs;
-  const armMs = Math.max(60_000, Number.isFinite(cfgMs) ? cfgMs : 120_000);
+  const armMs = Math.max(20_000, Number.isFinite(cfgMs) ? cfgMs : 20_000);
   return timeInProfitMs >= armMs;
 }
 
@@ -455,8 +455,8 @@ function trailTooYoungToClose(
 ): boolean {
   const cfg = config.hyperliquid.dynamicTrail;
   let minMs = cfg.trailMinActiveBeforeCloseMs;
-  if (!(minMs > 0)) minMs = 90_000;
-  minMs = Math.max(60_000, Math.round(minMs * Math.max(1, cfg.longTrailMinActiveMult || 1)));
+  if (!(minMs > 0)) minMs = 20_000;
+  minMs = Math.max(20_000, Math.round(minMs * Math.max(1, cfg.longTrailMinActiveMult || 1)));
   if (!rec.trailArmedAt) return false;
   return nowMs - rec.trailArmedAt < minMs;
 }
@@ -466,7 +466,7 @@ function longGreenTooYoungToClose(rec: DynamicTrailRecord, pnlUsd: number): bool
   if (pnlUsd <= 0) return false;
   const minMs = Math.min(
     240_000,
-    Math.max(60_000, config.hyperliquid.dynamicTrail.longMinGreenHoldMs || 120_000)
+    Math.max(20_000, config.hyperliquid.dynamicTrail.longMinGreenHoldMs || 20_000)
   );
   return rec.timeInProfitMs < minMs;
 }
