@@ -90,14 +90,13 @@ export function estimateRoundTripFeesUsd(notionalUsd: number): number {
   return notionalUsd * (bps / 10_000) * 2;
 }
 
-/** Profit exits must stay net green after fees — never harvest a cents stub. */
-export function profitCloseNeedUsd(feesUsd: number, _collateralUsd = 0): number {
-  // User rule: arm the profit SL as soon as the trade is net green after fees.
-  // Fees are re-costed at the real HL taker rate (4.5 bps/side), +15% and +$0.05 buffer.
+/** Profit exits need a real print — never harvest a $0.46 fee stub. */
+export function profitCloseNeedUsd(feesUsd: number, collateralUsd = 0): number {
   const trail = config.hyperliquid.dynamicTrail;
-  const bps = Math.max(4.5, trail.estimatedFeeBpsPerSide || 0);
-  const scaled = Math.max(0, feesUsd) * (bps / Math.max(0.1, trail.estimatedFeeBpsPerSide || bps));
-  return scaled + 0.05;
+  const minUsd = Math.max(5, config.hyperliquid.minProfitCloseUsd || 5);
+  const feeFloor = Math.max(0, feesUsd) * Math.max(4, trail.armFeesMultiplier || 4);
+  const vsMargin = collateralUsd > 1 ? Math.min(15, collateralUsd * 0.1) : 0;
+  return Math.max(minUsd, feeFloor, vsMargin);
 }
 
 /**
@@ -108,7 +107,7 @@ function trailRungScaleUsd(feesUsd: number, collateralUsd = 0): number {
   const trail = config.hyperliquid.dynamicTrail;
   const raw = trail.minProfitCloseFeesMult;
   const mult = Number.isFinite(raw) && raw >= 1 ? raw : 1.5;
-  const minUsd = Math.max(0.75, config.hyperliquid.minProfitCloseUsd || 0.75);
+  const minUsd = Math.max(5, config.hyperliquid.minProfitCloseUsd || 5);
   const vsMargin = collateralUsd > 1 ? Math.min(6, collateralUsd * 0.03) : 0;
   return Math.max(minUsd, Math.max(0, feesUsd) * mult, vsMargin, profitCloseNeedUsd(feesUsd));
 }
@@ -141,8 +140,8 @@ function blockIfFeesNotCleared(
 ): TrailTickResult {
   if (!result.shouldClose) return result;
   if (result.exitReason === 'stop_loss') return result;
-  // 23.11.: armed stop crossed → always execute (it is the protection, not a harvest).
-  if (result.exitReason === 'profit_lock' || result.exitReason === 'trailing_stop') return result;
+  // profit_lock / trailing_stop used to bypass the $ floor — that's how
+  // ETH locked +$11 then closed at +$0.46 on the next green tick.
   if (profitClearsFeeGate(pnlUsd, feesUsd, peakPnlUsd, collateralUsd)) return result;
   logger.info('HL profit close blocked — leftover too small vs fees/peak', {
     coin,
@@ -179,7 +178,7 @@ export function shouldArmBreakevenProtection(
 ): boolean {
   if (pnlUsd <= 0) return false;
   const cfgMs = config.hyperliquid.dynamicTrail.armMinProfitHoldMs;
-  const armMs = Math.min(30_000, Math.max(5_000, Number.isFinite(cfgMs) ? cfgMs : 30_000));
+  const armMs = Math.max(60_000, Number.isFinite(cfgMs) ? cfgMs : 120_000);
   return timeInProfitMs >= armMs;
 }
 
@@ -323,14 +322,13 @@ export function peakProfitFloorStopPx(
   collateralUsd = 0
 ): { px: number; level: string; lockUsd: number; keepFrac: number } | null {
   if (entryPrice <= 0 || absSize <= 0) return null;
-  const staged = stagedProfitLock(peakPnlUsd, feesUsd, direction, phase, collateralUsd);
   const need = profitCloseNeedUsd(feesUsd, collateralUsd);
-  // User rule (26.11.): SL follows the peak — give back at most max($0.40, 30%) of
-  // the peak NET profit. Fees = need − $0.05 (real 4.5 bps round trip).
-  const realFees = Math.max(0, need - 0.05);
-  const peakNet = Math.max(0, peakPnlUsd - realFees);
-  const givebackLock =
-    peakNet > 0 ? realFees + Math.max(0, peakNet - Math.max(0.4, peakNet * 0.3)) : 0;
+  if (!(peakPnlUsd >= need)) return null;
+  const staged = stagedProfitLock(peakPnlUsd, feesUsd, direction, phase, collateralUsd);
+  // Real run only: lock ~50% of peak net (50% air to develop). A $0.40
+  // max-giveback glued the stop to the print and clipped every winner.
+  const peakNet = Math.max(0, peakPnlUsd - feesUsd);
+  const givebackLock = peakNet >= need * 1.5 ? feesUsd + peakNet * 0.5 : 0;
   const lockUsd = Math.max(staged?.lockUsd ?? need, givebackLock, need);
   if (!(lockUsd > 0)) return null;
   const move = lockUsd / absSize;
@@ -457,10 +455,9 @@ function trailTooYoungToClose(
 ): boolean {
   const cfg = config.hyperliquid.dynamicTrail;
   let minMs = cfg.trailMinActiveBeforeCloseMs;
-  minMs = Math.round(minMs * Math.max(1, cfg.longTrailMinActiveMult || 1));
-  if (!rec.trailArmedAt || minMs <= 0) return false;
-  // Always wait after arm — trailMult used to skip this on a tight trail, so
-  // the floor closed before the stop could ratchet with the peak.
+  if (!(minMs > 0)) minMs = 90_000;
+  minMs = Math.max(60_000, Math.round(minMs * Math.max(1, cfg.longTrailMinActiveMult || 1)));
+  if (!rec.trailArmedAt) return false;
   return nowMs - rec.trailArmedAt < minMs;
 }
 
@@ -469,9 +466,9 @@ function longGreenTooYoungToClose(rec: DynamicTrailRecord, pnlUsd: number): bool
   if (pnlUsd <= 0) return false;
   const minMs = Math.min(
     240_000,
-    Math.max(0, config.hyperliquid.dynamicTrail.longMinGreenHoldMs || 0)
+    Math.max(60_000, config.hyperliquid.dynamicTrail.longMinGreenHoldMs || 120_000)
   );
-  return minMs > 0 && rec.timeInProfitMs < minMs;
+  return rec.timeInProfitMs < minMs;
 }
 
 function directionTrailDistanceMult(direction: 'LONG' | 'SHORT', biasMult: number): number {

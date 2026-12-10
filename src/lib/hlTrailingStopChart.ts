@@ -418,9 +418,9 @@ export function trailStopForOpenPosition(opts: {
         armed: false,
         kind: 'arming',
         label: 'ARMING',
-        sublabel: `Bot-Trail · scharf nach 6s im Plus + Gebühren gedeckt${letRunNote}`,
+        sublabel: `Bot-Trail · scharf nach 2min im Plus und ≥ $5${letRunNote}`,
         verification: stale ? 'stale' : 'pending',
-        title: `Bot-Trail wartet: scharf nach 6s im Profit, sobald uPnL die Gebühren-Schwelle deckt${staleNote}${letRunNote}`,
+        title: `Bot-Trail wartet: 2min im Profit und uPnL ≥ $5, bevor der Floor arm’t${staleNote}${letRunNote}`,
       };
     }
   }

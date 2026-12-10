@@ -8,17 +8,17 @@ export const HL_BOT_STRATEGY_LABELS: Record<HlBotStrategy, string> = {
 
 export const HL_BOT_STRATEGY_HINTS: Record<HlBotStrategy, string> = {
   standard:
-    'Standard: MTF trend-only. Profit SL arms at fee-adjusted break-even, then trails only toward profit.',
+    'Standard: MTF trend-only. Profit trail arms after 2 min in profit and ≥ $5, then trails with air.',
   profit_grabber:
-    'Aggressive: 1m scalp entries. Profit trail arms after ~45s in profit; active trail needs ~2 min before exit.',
+    'Aggressive: 1m scalp entries. Profit trail arms after 2 min in profit and ≥ $5; stop waits ~90s after arm.',
 };
 
 /** Must match bot-service config.hyperliquid.dynamicTrail defaults. */
 export const HL_DYNAMIC_TRAIL = {
-  armMinProfitHoldMs: 45_000,
+  armMinProfitHoldMs: 120_000,
   maxHoldBeforeSlTrailMs: 120_000,
-  trailMinActiveBeforeCloseMs: 120_000,
-  longMinGreenHoldMs: 15_000,
+  trailMinActiveBeforeCloseMs: 90_000,
+  longMinGreenHoldMs: 120_000,
   longTrailMinActiveMult: 1,
   breakevenArmRoePct: 8,
   armMinProfitUsd: 0,

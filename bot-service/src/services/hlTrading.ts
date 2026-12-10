@@ -2719,7 +2719,13 @@ export class HyperliquidTradingService {
           trailResult.shouldClose &&
           pnl > 0 &&
           (trailResult.exitReason === 'profit_lock' ||
-            trailResult.exitReason === 'trailing_stop');
+            trailResult.exitReason === 'trailing_stop') &&
+          profitClearsFeeGate(
+            pnl,
+            estimateRoundTripFeesUsd(notionalUsd),
+            trailResult.record.highestPnlSinceEntry,
+            collateralEst
+          );
         if (profitTrailClose) {
           logger.info('HL let-run bypass — in-profit trail close', {
             user: userAddress.slice(0, 10),
@@ -2924,10 +2930,7 @@ export class HyperliquidTradingService {
           trailExitReason === 'profit_lock' &&
           /BREAKEVEN LOCK/i.test(trailCloseDetail || '');
         const tooYoung = greenHoldMs > 0 && (trailRecord.timeInProfitMs ?? 0) < greenHoldMs;
-        const peakTooSmall =
-          trailExitReason !== 'profit_lock' &&
-          minPeakRoe > 0 &&
-          peakRoe < minPeakRoe;
+        const peakTooSmall = minPeakRoe > 0 && peakRoe < minPeakRoe;
         if (beSniper || tooYoung || peakTooSmall) {
           shouldCloseTrail = false;
           logger.info('HL profit exit blocked — let winner run', {
